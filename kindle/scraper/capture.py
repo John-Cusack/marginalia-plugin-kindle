@@ -118,6 +118,7 @@ def binding_ok(
     footer_label: str | None,
     previous: tuple[int, int] | None = None,
     scale: float = 1.0,
+    origin: tuple[float, float] = (0.0, 0.0),
 ) -> Binding:
     """Is this response the one that produced this image? (design 5)
 
@@ -131,11 +132,15 @@ def binding_ok(
         return Binding(False, f"page range {page_start}..{page_end} is inverted")
     if not layout_lines:
         return Binding(False, "no permitted textlines: nothing to bind to")
-    unbound = [line for line in layout_lines if not _over_ink(line, ink_bands, scale)]
+    unbound = [line for line in layout_lines if not _over_ink(line, ink_bands, scale, origin)]
     if unbound:
         return Binding(False, f"{len(unbound)} of {len(layout_lines)} textlines sit over blank paper")
-    if scrubber != page_start:
-        return Binding(False, f"the scrubber says {scrubber}, the response says {page_start}")
+    # The page the renderer drew against the scrubber: a page is the one the
+    # scrubber is inside, not only the one it starts at.
+    if not page_start <= scrubber <= page_end:
+        return Binding(
+            False, f"the scrubber says {scrubber}, outside the page's {page_start}..{page_end}"
+        )
     if footer_label is not None and str(page_start) not in footer_label:
         return Binding(False, f"the footer says {footer_label!r}, the response says {page_start}")
     if previous is not None and previous != (page_start, len(layout_lines)):
@@ -143,9 +148,19 @@ def binding_ok(
     return Binding(True)
 
 
-def _over_ink(line: tuple[float, float, float, float], ink_bands: Sequence[tuple[float, float]], scale: float) -> bool:
-    """Does this textline's rectangle sit over ink in the scaled image?"""
-    top, bottom = line[1] * scale, line[3] * scale
+def _over_ink(
+    line: tuple[float, float, float, float],
+    ink_bands: Sequence[tuple[float, float]],
+    scale: float,
+    origin: tuple[float, float] = (0.0, 0.0),
+) -> bool:
+    """Does this textline's rectangle sit over ink in the image?
+
+    The renderer's dimensions are relative to the page image's on-screen x/y, so
+    they are scaled and shifted onto the screenshot before the test.
+    """
+    top = origin[1] + line[1] * scale
+    bottom = origin[1] + line[3] * scale
     height = max(1.0, bottom - top)
     for band_top, band_bottom in ink_bands:
         overlap = min(bottom, band_bottom) - max(top, band_top)
