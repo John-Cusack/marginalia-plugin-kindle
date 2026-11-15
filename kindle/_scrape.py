@@ -22,6 +22,7 @@ async def scrape_to_disk(
     page_delay_min: float = 1.5,
     page_delay_max: float = 4.0,
     max_pages: int | None = None,
+    max_consecutive_empty: int = 20,
 ) -> dict[str, Any]:
     """Scrape KCR for ``book_asin`` and persist the text under EXTRACTED_DIR.
 
@@ -42,6 +43,7 @@ async def scrape_to_disk(
             page_delay_min=page_delay_min,
             page_delay_max=page_delay_max,
             max_pages=max_pages,
+            max_consecutive_empty=max_consecutive_empty,
         )
 
         text: str = result["text"]

@@ -36,6 +36,14 @@ log = structlog.get_logger(__name__)
                 "default": None,
                 "description": "Stop after N pages (null = scrape entire book).",
             },
+            "max_consecutive_empty": {
+                "type": "integer",
+                "default": 20,
+                "description": (
+                    "Bail out after this many consecutive pages with no new text. "
+                    "Long photo inserts can exceed the default."
+                ),
+            },
         },
         "required": ["book_asin"],
     },
@@ -46,6 +54,7 @@ async def handler(
     page_delay_min: float = 1.5,
     page_delay_max: float = 4.0,
     max_pages: int | None = None,
+    max_consecutive_empty: int = 20,
     **_clients,
 ) -> dict:
     try:
@@ -55,6 +64,7 @@ async def handler(
             page_delay_min=page_delay_min,
             page_delay_max=page_delay_max,
             max_pages=max_pages,
+            max_consecutive_empty=max_consecutive_empty,
         )
         text = result["text"]
         if not text.strip():

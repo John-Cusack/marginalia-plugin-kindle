@@ -44,6 +44,12 @@ provides:
             type: [integer, "null"]
             default: null
             description: Stop after N pages (null = scrape entire book).
+          max_consecutive_empty:
+            type: integer
+            default: 20
+            description: >-
+              Bail out after this many consecutive pages with no new text.
+              Long photo inserts can exceed the default.
         required: [book_asin]
 
     - id: kindle.ingest_book
@@ -74,6 +80,7 @@ provides:
           page_delay_min: {type: number, default: 1.5}
           page_delay_max: {type: number, default: 4.0}
           max_pages: {type: [integer, "null"], default: null}
+          max_consecutive_empty: {type: integer, default: 20}
         required: [book_asin]
 
     - id: kindle.check_book

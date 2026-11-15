@@ -102,6 +102,7 @@ async def scrape_book(
     page_delay_min: float = 1.5,
     page_delay_max: float = 4.0,
     max_pages: int | None = None,
+    max_consecutive_empty: int = 20,
 ) -> dict[str, Any]:
     """Scrape text from a Kindle book page by page.
 
@@ -111,6 +112,9 @@ async def scrape_book(
         page_delay_min: Minimum delay between page turns.
         page_delay_max: Maximum delay between page turns.
         max_pages: Stop after this many pages (None = until end).
+        max_consecutive_empty: Stop after this many consecutive pages with no
+            new text. Photo inserts legitimately produce runs of empty pages;
+            a stuck page repeats its text and is also counted here.
         OCR offload is opt-in via KINDLE_OCR_BASE_URL; local OCR is the default.
 
     Returns:
@@ -158,7 +162,6 @@ async def scrape_book(
     seen_texts: set[str] = set()
     page_count = 0
     consecutive_empty = 0
-    max_consecutive_empty = 5
 
     pending: list[PageImage | None] = []
 

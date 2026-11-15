@@ -28,7 +28,7 @@ class _FakeIngestion:
         self.find_calls += 1
         return list(self._existing)
 
-    async def ingest_drafts(self, **kwargs):
+    async def ingest_document(self, **kwargs):
         self.ingest_calls.append(kwargs)
         return dict(self._ingest_result)
 
@@ -87,8 +87,9 @@ async def test_ingests_when_text_on_disk_and_corpus_empty(tmp_path, monkeypatch)
     assert call["title"].startswith("The Ethics of Money Production")
     # Source path passed through so find_existing can match next time.
     assert call["source"] == str(text_path.resolve())
-    # Some passage drafts were produced.
-    assert len(call["passage_drafts"]) >= 1
+    # The full text reaches core, which chunks it and stores it as the
+    # canonical text every passage offset is validated against.
+    assert call["text"] == text_path.read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio

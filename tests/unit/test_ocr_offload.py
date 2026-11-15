@@ -223,13 +223,37 @@ async def test_no_progress_stops_and_deduplicates_in_both_modes(monkeypatch, ser
         def forbidden(*args, **kwargs):
             raise AssertionError("Default local scrape must not control remote service")
         monkeypatch.setattr(reader, "ensure_ocr_host_ready", forbidden)
-    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0)
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0, max_consecutive_empty=5)
     assert result["text"] == "Orchard page 1"
     assert result["page_count"] == 5
     assert len(page.captured) == (8 if remote else 6)
 
 
-async def test_start_failure_leaves_scrape_on_local_path(monkeypatch):
+async def test_empty_page_run_passes_through_before_content_resumes(monkeypatch):
+    """A photo insert is a legitimate run of empty pages.
+
+    Live case: Civilian Warriors stopped at page 64 because the old fixed
+    tolerance of 5 empty pages tripped mid-book. A blank run below the default
+    tolerance must not stop the scrape before later content. The accept_text
+    logic is shared by both modes; exercise it on the local path.
+    """
+    page = ScrapePage([1, 2] + [0] * 10 + [3])
+    await prepare_scrape(monkeypatch, page)
+
+    class InsertReader(PixelReader):
+        def readtext(self, pixels, **kwargs):
+            value = int(pixels[0, 0, 0]) - 10
+            return ["" if value == 0 else f"Orchard page {value}"]
+
+    monkeypatch.setattr(ocr, "_get_reader", lambda: InsertReader())
+    monkeypatch.delenv("KINDLE_OCR_BASE_URL", raising=False)
+
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0)
+    assert result["text"] == "Orchard page 1\n\nOrchard page 2\n\nOrchard page 3"
+    assert result["page_count"] == 13
+
+
+async def test_start_failure_leaves_scrape_on_local_path(monkeypatch, service):
     page = ScrapePage([3, 4])
     await prepare_scrape(monkeypatch, page)
     monkeypatch.setenv("KINDLE_OCR_BASE_URL", "http://ocr.test")

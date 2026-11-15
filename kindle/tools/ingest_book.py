@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import structlog
-from research_engine.services.ingestion.chunking.prose_window import ProseWindowChunker
 from research_engine_sdk import tool
 
 from .._paths import text_path_for
@@ -48,6 +47,14 @@ log = structlog.get_logger(__name__)
             "page_delay_min": {"type": "number", "default": 1.5},
             "page_delay_max": {"type": "number", "default": 4.0},
             "max_pages": {"type": ["integer", "null"], "default": None},
+            "max_consecutive_empty": {
+                "type": "integer",
+                "default": 20,
+                "description": (
+                    "Bail out after this many consecutive pages with no new text. "
+                    "Long photo inserts can exceed the default."
+                ),
+            },
         },
         "required": ["book_asin"],
     },
@@ -60,6 +67,7 @@ async def handler(
     page_delay_min: float = 1.5,
     page_delay_max: float = 4.0,
     max_pages: int | None = None,
+    max_consecutive_empty: int = 20,
     ingestion=None,
     **_clients,
 ) -> dict:
@@ -94,6 +102,7 @@ async def handler(
             page_delay_min=page_delay_min,
             page_delay_max=page_delay_max,
             max_pages=max_pages,
+            max_consecutive_empty=max_consecutive_empty,
         )
         text = scraped["text"]
         title = scraped["title"]
@@ -131,13 +140,13 @@ async def handler(
     if page_count is not None:
         metadata["page_count"] = page_count
 
-    chunker = ProseWindowChunker()
-    drafts = await chunker.chunk(text, metadata)
-
-    result = await ingestion.ingest_drafts(
+    # Hand the full text to core: it chunks with the manifest's declared
+    # `prose_window` default, stores the canonical text, and validates every
+    # passage offset against it, so quotes from this book stay verifiable.
+    result = await ingestion.ingest_document(
         title=title,
         document_type="kindle_book",
-        passage_drafts=drafts,
+        text=text,
         source=source,
         metadata=metadata,
     )
