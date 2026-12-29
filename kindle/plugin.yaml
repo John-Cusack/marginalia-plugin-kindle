@@ -48,8 +48,8 @@ provides:
             type: integer
             default: 20
             description: >-
-              Bail out after this many consecutive pages with no new text.
-              Long photo inserts can exceed the default.
+              Stop, and report the capture as incomplete, after this many
+              consecutive pages with no text. Long photo inserts can exceed the default.
         required: [book_asin]
 
     - id: kindle.ingest_book
@@ -80,7 +80,12 @@ provides:
           page_delay_min: {type: number, default: 1.5}
           page_delay_max: {type: number, default: 4.0}
           max_pages: {type: [integer, "null"], default: null}
-          max_consecutive_empty: {type: integer, default: 20}
+          max_consecutive_empty:
+            type: integer
+            default: 20
+            description: >-
+              Stop, and report the capture as incomplete, after this many
+              consecutive pages with no text. Long photo inserts can exceed the default.
         required: [book_asin]
 
     - id: kindle.check_book

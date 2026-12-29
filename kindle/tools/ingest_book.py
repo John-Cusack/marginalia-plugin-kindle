@@ -8,7 +8,8 @@ import structlog
 from research_engine_sdk import tool
 
 from .._paths import text_path_for
-from .._scrape import scrape_to_disk
+from .._scrape import incomplete_capture_error, scrape_to_disk
+from ..scraper.reader import ENDED_BY_MAX_PAGES
 
 log = structlog.get_logger(__name__)
 
@@ -51,8 +52,8 @@ log = structlog.get_logger(__name__)
                 "type": "integer",
                 "default": 20,
                 "description": (
-                    "Bail out after this many consecutive pages with no new text. "
-                    "Long photo inserts can exceed the default."
+                    "Stop, and report the capture as incomplete, after this many "
+                    "consecutive pages with no text. Long photo inserts can exceed the default."
                 ),
             },
         },
@@ -95,6 +96,7 @@ async def handler(
     # Acquire text — reuse cached file unless rescrape requested or no cache exists
     title: str
     page_count: int | None = None
+    scraped: dict | None = None
     if rescrape or not text_path.exists():
         scraped = await scrape_to_disk(
             book_asin,
@@ -116,7 +118,7 @@ async def handler(
             f"Kindle Book {book_asin}",
         )[:200]
 
-    if not text.strip():
+    if not text.strip() and (scraped is None or scraped["ended_by"] != "throttled"):
         return {
             "status": "error",
             "error_type": "empty_text",
@@ -130,6 +132,13 @@ async def handler(
             "page_count": page_count,
         }
 
+    if (
+        scraped is not None
+        and not scraped["complete"]
+        and scraped["ended_by"] != ENDED_BY_MAX_PAGES
+    ):
+        return incomplete_capture_error(book_asin, scraped)
+
     metadata = {
         "asin": book_asin,
         "kindle_title": title,
@@ -139,6 +148,9 @@ async def handler(
     }
     if page_count is not None:
         metadata["page_count"] = page_count
+    if scraped is not None:
+        metadata["complete"] = scraped["complete"]
+        metadata["lost_screens"] = scraped["lost_screens"]
 
     # Hand the full text to core: it chunks with the manifest's declared
     # `prose_window` default, stores the canonical text, and validates every

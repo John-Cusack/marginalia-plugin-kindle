@@ -5,7 +5,8 @@ from __future__ import annotations
 import structlog
 from research_engine_sdk import tool
 
-from .._scrape import scrape_to_disk
+from .._scrape import incomplete_capture_error, scrape_to_disk
+from ..scraper.reader import ENDED_BY_MAX_PAGES
 
 log = structlog.get_logger(__name__)
 
@@ -40,8 +41,8 @@ log = structlog.get_logger(__name__)
                 "type": "integer",
                 "default": 20,
                 "description": (
-                    "Bail out after this many consecutive pages with no new text. "
-                    "Long photo inserts can exceed the default."
+                    "Stop, and report the capture as incomplete, after this many "
+                    "consecutive pages with no text. Long photo inserts can exceed the default."
                 ),
             },
         },
@@ -67,7 +68,7 @@ async def handler(
             max_consecutive_empty=max_consecutive_empty,
         )
         text = result["text"]
-        if not text.strip():
+        if not text.strip() and result["ended_by"] != "throttled":
             return {
                 "status": "error",
                 "error_type": "empty_text",
@@ -79,8 +80,12 @@ async def handler(
                 "asin": book_asin,
                 "page_count": result.get("page_count"),
             }
+        if not result["complete"] and result["ended_by"] != ENDED_BY_MAX_PAGES:
+            return incomplete_capture_error(book_asin, result)
         return {
             "status": "success",
+            "complete": result["complete"],
+            "lost_screens": result["lost_screens"],
             "asin": book_asin,
             "title": result["title"],
             "page_count": result["page_count"],

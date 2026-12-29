@@ -42,7 +42,10 @@ def patch_pipeline(monkeypatch, tmp_path):
     monkeypatch.setattr(_scrape, "scrape_book", fake_scrape_book)
 
     def configure(scrape_result):
-        state["scrape_result"] = scrape_result
+        state["scrape_result"] = {
+            "complete": True, "ended_by": "last_page", "last_position": None, "lost_screens": 0,
+            **scrape_result,
+        }
         return state
 
     return configure
@@ -79,3 +82,21 @@ async def test_does_not_write_when_text_whitespace_only(patch_pipeline, tmp_path
 
     assert result["output_path"] is None
     assert not (tmp_path / "BFAILFAILX.txt").exists()
+
+
+@pytest.mark.asyncio
+async def test_partial_capture_leaves_the_full_text_alone(patch_pipeline, tmp_path):
+    full = tmp_path / "B003NX6Z3W.txt"
+    full.write_text("the whole book")
+    patch_pipeline({
+        "title": "Some Book", "page_count": 29, "text": "chapter one",
+        "complete": False, "ended_by": "stalled",
+    })
+
+    result = await _scrape.scrape_to_disk("B003NX6Z3W")
+
+    assert full.read_text() == "the whole book"
+    assert result["output_path"] == str(tmp_path / "B003NX6Z3W.txt.partial")
+    assert (tmp_path / "B003NX6Z3W.txt.partial").read_text() == "chapter one"
+    # list_books globs *.txt: a partial must not show up there as a book.
+    assert list(tmp_path.glob("*.txt")) == [full]

@@ -1,7 +1,7 @@
 """Tests for Kryptonite detection + OCR routing in reader.py.
 
 Playwright is not driven here. We exercise the small async helpers
-(``_is_kryptonite``, ``_extract_title``, ``_extract_text_kryptonite``) with
+(``_is_kryptonite``, ``_extract_title``, ``_screenshot_kryptonite``) with
 hand-rolled fakes shaped like the page/frame interface they actually use.
 """
 
@@ -105,33 +105,10 @@ async def test_extract_title_kryptonite_falls_through_to_unknown():
 
 
 @pytest.mark.asyncio
-async def test_extract_text_kryptonite_routes_to_ocr_with_crop(monkeypatch):
-    captured: dict = {}
-
-    def fake_ocr(image_bytes, *, crop=None):
-        captured["bytes_len"] = len(image_bytes)
-        captured["crop"] = crop
-        return "  this is the page text  "
-
-    monkeypatch.setattr(reader.kindle_ocr, "ocr_image_bytes", fake_ocr)
-
-    page = _FakePage(viewport={"width": 1280, "height": 900})
-    out = await reader._extract_text_kryptonite(page)
-
-    assert out == "this is the page text"
-    # Crop strips the documented header (60px) and footer (60px) bands.
-    assert captured["crop"] == (0, 60, 1280, 840)
-    assert captured["bytes_len"] > 0
-
-
-@pytest.mark.asyncio
-async def test_extract_text_kryptonite_returns_empty_on_ocr_error(monkeypatch):
-    def boom(*a, **kw):
-        raise RuntimeError("ocr backend down")
-
-    monkeypatch.setattr(reader.kindle_ocr, "ocr_image_bytes", boom)
-    page = _FakePage()
-    assert await reader._extract_text_kryptonite(page) == ""
+async def test_screenshot_kryptonite_crops_header_and_footer():
+    shot = await reader._screenshot_kryptonite(_FakePage(viewport={"width": 1280, "height": 900}))
+    with Image.open(io.BytesIO(shot)) as image:
+        assert image.size == (1280, 780)
 
 
 class _FakeKeyboard:

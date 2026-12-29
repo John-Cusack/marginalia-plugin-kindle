@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from kindle import ocr_server
 from kindle.ocr_config import OcrSettings
 from kindle.ocr_wire import PageImage
-from kindle.scraper import ocr, reader
+from kindle.scraper import ocr, reader, turns
 from kindle.scraper.ocr_remote import OcrBatchClient, remote_ocr_batch
 
 
@@ -130,8 +130,9 @@ async def test_malformed_protocol_response_falls_back(monkeypatch, service, path
 class ScrapePage:
     viewport_size = {"width": 240, "height": 200}
 
-    def __init__(self, numbers):
+    def __init__(self, numbers, *, stuck_at=None):
         self.numbers = numbers
+        self.stuck_at = stuck_at
         self.index = 0
         self.keyboard = self
         self.closed = False
@@ -144,7 +145,15 @@ class ScrapePage:
         pass
 
     async def press(self, key):
-        self.index += 1
+        if self.index != self.stuck_at:
+            self.index = min(self.index + 1, len(self.numbers) - 1)
+
+    async def evaluate(self, js):
+        # Like the live scrubber, the last screen starts one screen short of the maximum.
+        return {"value": self.index * 100, "max": len(self.numbers) * 100, "text": ""}
+
+    async def query_selector(self, selector):
+        return None
 
     async def screenshot(self, **kwargs):
         self.captured.append(self.index)
@@ -170,14 +179,11 @@ async def prepare_scrape(monkeypatch, page):
     async def no_op(*args, **kwargs):
         pass
 
-    async def last(*args):
-        return page.index == len(page.numbers) - 1
-
     monkeypatch.setattr(reader, "_is_kryptonite", yes)
     monkeypatch.setattr(reader, "_get_content_frame", frame)
     monkeypatch.setattr(reader, "_extract_title", title)
     monkeypatch.setattr(reader, "_navigate_to_start", no_op)
-    monkeypatch.setattr(reader, "_is_last_page", last)
+    monkeypatch.setattr(turns, "RELOAD_WAIT_S", 0)
     monkeypatch.setattr(reader, "humanize_mouse", no_op)
     monkeypatch.setattr(ocr, "_get_reader", lambda: PixelReader())
 
@@ -207,11 +213,15 @@ async def test_scraper_batches_and_flushes_final_partial_batch(monkeypatch, serv
     assert batch_sizes == ([2, 1] if max_pages else [2, 2, 1])
     assert page.captured == list(range(count))
     assert page.closed
+    assert (result["complete"], result["ended_by"]) == (
+        (False, "max_pages") if max_pages else (True, "last_page")
+    )
 
 
 @pytest.mark.parametrize("remote", [False, True])
-async def test_no_progress_stops_and_deduplicates_in_both_modes(monkeypatch, service, remote):
-    page = ScrapePage([1] * 20)
+async def test_stuck_reader_is_reported_as_incomplete_in_both_modes(monkeypatch, service, remote):
+    """Live case: a 586-page book stopped turning at page 16 and was ingested as a success."""
+    page = ScrapePage(list(range(1, 21)), stuck_at=2)
     await prepare_scrape(monkeypatch, page)
     monkeypatch.delenv("KINDLE_OCR_BASE_URL", raising=False)
     if remote:
@@ -223,10 +233,52 @@ async def test_no_progress_stops_and_deduplicates_in_both_modes(monkeypatch, ser
         def forbidden(*args, **kwargs):
             raise AssertionError("Default local scrape must not control remote service")
         monkeypatch.setattr(reader, "ensure_ocr_host_ready", forbidden)
-    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0, max_consecutive_empty=5)
-    assert result["text"] == "Orchard page 1"
-    assert result["page_count"] == 5
-    assert len(page.captured) == (8 if remote else 6)
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0)
+    assert (result["complete"], result["ended_by"]) == (False, "stalled")
+    # What was read before the stall is kept, each screen once.
+    assert result["text"] == "Orchard page 1\n\nOrchard page 2\n\nOrchard page 3"
+    assert page.captured == [0, 1, 2]
+
+
+async def test_text_the_book_repeats_is_kept(monkeypatch):
+    page = ScrapePage([1, 7, 2, 7])
+    await prepare_scrape(monkeypatch, page)
+    monkeypatch.delenv("KINDLE_OCR_BASE_URL", raising=False)
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0)
+    assert result["text"].count("Orchard page 7") == 2
+    assert result["complete"]
+
+
+async def test_ocr_that_stops_working_is_not_a_complete_book(monkeypatch):
+    page = ScrapePage([1, 2, 3, 4, 5, 6, 7, 8])
+    await prepare_scrape(monkeypatch, page)
+    monkeypatch.delenv("KINDLE_OCR_BASE_URL", raising=False)
+
+    class DyingReader(PixelReader):
+        def readtext(self, pixels, **kwargs):
+            if int(pixels[0, 0, 0]) - 10 > 2:
+                raise RuntimeError("CUDA error: out of memory")
+            return super().readtext(pixels)
+
+    monkeypatch.setattr(ocr, "_get_reader", lambda: DyingReader())
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0, max_consecutive_empty=4)
+    assert (result["complete"], result["ended_by"]) == (False, "no_text")
+    assert result["lost_screens"] == 4
+
+
+async def test_closed_window_keeps_what_was_read(monkeypatch):
+    page = ScrapePage([1, 2, 3, 4])
+    await prepare_scrape(monkeypatch, page)
+    monkeypatch.delenv("KINDLE_OCR_BASE_URL", raising=False)
+
+    async def closed(*args, **kwargs):
+        if page.index == 1:
+            raise RuntimeError("Target page, context or browser has been closed")
+
+    monkeypatch.setattr(reader, "humanize_mouse", closed)
+    result = await reader.scrape_book(page, "SYNTHETIC", 0, 0)
+    assert (result["complete"], result["ended_by"]) == (False, "reader_error")
+    assert result["text"] == "Orchard page 1\n\nOrchard page 2"
 
 
 async def test_empty_page_run_passes_through_before_content_resumes(monkeypatch):

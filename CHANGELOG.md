@@ -16,6 +16,16 @@
   loading the saved OCR `.env` in the MCP launcher without moving
   `RE_DB_URL`.
 
+### Fixed
+- **A stalled reader no longer passes for the end of the book.** The Kryptonite
+  reader sometimes stops answering page turns until it is reloaded. The scraper
+  pressed the key without checking, ran out of new text, and saved and ingested
+  the fragment as a success. Turns are now checked against the progress
+  scrubber, stalls are retried and then reloaded, and a capture that does not
+  reach the end is an `incomplete_capture` error, kept apart from the text later
+  ingests reuse.
+- `kindle.ingest_book`'s manifest entry matches its handler again.
+
 ### Removed
 - Legacy root `pack.yaml`.
 

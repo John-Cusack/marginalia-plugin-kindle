@@ -69,6 +69,8 @@ class OcrBatchClient:
         self.settings = settings
         self.transport = transport
         self.remote_enabled = bool(settings.base_url)
+        #: Pages neither the service nor local OCR could read: text the book has and we do not.
+        self.failed_pages = 0
 
     async def recognize(self, pages: list[PageImage]) -> list[str]:
         if not pages:
@@ -87,4 +89,5 @@ class OcrBatchClient:
             except Exception as exc:
                 log.warning("local_ocr_failed", reason=type(exc).__name__, page=page.page_id)
                 texts.append("")
+                self.failed_pages += 1
         return texts

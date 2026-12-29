@@ -134,3 +134,46 @@ async def test_errors_on_empty_text(tmp_path, monkeypatch):
     result = await ingest_book(book_asin=asin, ingestion=fake)
     assert result["status"] == "error"
     assert result["error_type"] == "empty_text"
+
+
+def _capture(**over):
+    return {
+        "title": "Some Book", "page_count": 29, "text": "chapter one", "complete": False,
+        "ended_by": "stalled", "last_position": "Page 16 of 586", "lost_screens": 0,
+        "output_path": "/x/B003NX6Z3W.txt.partial", **over,
+    }
+
+
+async def _ingest_capture(tmp_path, monkeypatch, capture, **kwargs):
+    monkeypatch.setattr("kindle.tools.ingest_book.text_path_for", lambda a: tmp_path / f"{a}.txt")
+
+    async def scrape(*args, **kw):
+        return capture
+
+    monkeypatch.setattr("kindle.tools.ingest_book.scrape_to_disk", scrape)
+    fake = _FakeIngestion()
+    return await ingest_book(book_asin="B003NX6Z3W", ingestion=fake, **kwargs), fake
+
+
+async def test_incomplete_capture_is_an_error_and_is_not_ingested(tmp_path, monkeypatch):
+    result, fake = await _ingest_capture(tmp_path, monkeypatch, _capture())
+    assert (result["status"], result["error_type"]) == ("error", "incomplete_capture")
+    assert "Page 16 of 586" in result["message"]
+    assert fake.ingest_calls == []
+
+
+async def test_throttle_with_no_text_says_to_wait(tmp_path, monkeypatch):
+    capture = _capture(text="", ended_by="throttled", output_path=None)
+    result, fake = await _ingest_capture(tmp_path, monkeypatch, capture)
+    assert result["error_type"] == "incomplete_capture"
+    assert "wait several hours" in result["message"]
+    assert "None" not in result["message"]
+    assert fake.ingest_calls == []
+
+
+async def test_requested_page_limit_is_ingested_and_marked(tmp_path, monkeypatch):
+    result, fake = await _ingest_capture(
+        tmp_path, monkeypatch, _capture(ended_by="max_pages"), max_pages=29
+    )
+    assert result["status"] == "ingested"
+    assert fake.ingest_calls[0]["metadata"]["complete"] is False
