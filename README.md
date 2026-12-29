@@ -84,6 +84,7 @@ On the first invocation a **visible Chromium window** opens to `read.amazon.com`
 ### Storage
 
 - Scraped text → `~/.marginalia/plugins/kindle/extracted/{asin}.txt`
+- Unfinished captures → `~/.marginalia/plugins/kindle/extracted/{asin}.txt.partial`. Both tools report these as `incomplete_capture` and nothing is ingested (unless you set `max_pages` yourself).
 - Cookies → `~/.marginalia/plugins/kindle/cookies.json`
 - Corpus document → `document_type='kindle_book'`, with metadata `{asin, kindle_title, scraped_at, page_count, char_count, source_url}`
 
@@ -99,9 +100,9 @@ On the first invocation a **visible Chromium window** opens to `read.amazon.com`
 1. Launches Chromium with anti-detection flags (no `navigator.webdriver`, realistic fingerprint).
 2. Loads cached cookies or prompts for interactive Amazon login.
 3. Opens the book in Cloud Reader by ASIN.
-4. Navigates to the beginning, then turns pages with `ArrowRight`.
+4. Navigates to the beginning, then turns pages. In the Kryptonite reader every turn is checked against the progress scrubber; a turn that does not register is retried, then the page is reloaded (up to 3 times).
 5. Extracts DOM text; Kryptonite captures cropped screenshots, batching them only when remote OCR is configured.
-6. Deduplicates, joins, saves the full text.
+6. Joins and saves the text. Only a capture that reached the end of the book is saved as `{asin}.txt`.
 7. (`kindle.ingest_book` only) Chunks with `prose_window`, embeds, and stores via the core ingestion pipeline.
 
 ## Optional GPU OCR offload
