@@ -56,6 +56,9 @@ class Page:
             value = self.book.scrubber_says
         return {"value": value, "max": MAXIMUM, "text": f"Some Book\nPage {self.book.index} of 586"}
 
+    async def screenshot(self, **kwargs):
+        return str(self.book.index).encode()
+
     async def move(self, x, y, **kwargs):
         self.chrome_hidden = False
 
@@ -222,3 +225,33 @@ async def test_a_long_screen_is_checked_and_accepted():
         assert await turner.advance()
         seen.append(turner.position.value)
     assert seen == long[:41]
+
+
+async def test_short_screens_that_share_a_location_are_all_read():
+    """Live case: a book whose scrubber counts locations, about 18 to a screen."""
+    values = [3, 3, 3, 5, 5, *range(20, 900, 18)]
+    book = Book(values)
+    turner = PageTurner(Page(book), book.reopen)
+    await turner.start()
+    seen = [book.index]
+    while book.index < len(values) - 1:
+        assert await turner.advance()
+        seen.append(book.index)
+    assert seen == list(range(len(values)))
+
+
+async def test_a_reader_that_only_redraws_is_a_stall():
+    book = Book(positions(), dead_at=5)
+    draws = iter(range(100_000))
+
+    class Flickering(Page):
+        async def screenshot(self, **kwargs):
+            return str(next(draws)).encode()
+
+    turner = PageTurner(Flickering(book), book.reopen)
+    turner._position = await turns.read_position(turner.page)
+    book.index = 5
+    turner._position = await turns.read_position(turner.page)
+    with pytest.raises(ReaderStalled, match="keeps redrawing"):
+        while await turner.advance():
+            pass

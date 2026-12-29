@@ -150,6 +150,8 @@ async def test_navigate_to_start_uses_scrubber_in_kryptonite_mode():
     assert len(page.eval_calls) == 1
     assert "#kr-scrubber-bar" in page.eval_calls[0]
     assert "ionChange" in page.eval_calls[0]
+    # Live case: a scrubber that starts at 1 ignored a move to 0.
+    assert "scrubber.min" in page.eval_calls[0]
     # Got the post-scrubber repaginate wait but did NOT fall through to Home.
     assert page.timeouts == [3000]
     assert page.keyboard.calls == []

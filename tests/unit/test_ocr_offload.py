@@ -157,6 +157,8 @@ class ScrapePage:
         return None
 
     async def screenshot(self, **kwargs):
+        if "clip" in kwargs:  # the page turner comparing pictures, not a capture
+            return str(self.index).encode()
         self.captured.append(self.index)
         return png(self.numbers[self.index], chrome=True)
 
