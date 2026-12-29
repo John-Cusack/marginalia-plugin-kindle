@@ -146,7 +146,8 @@ class ScrapePage:
 
     async def press(self, key):
         if self.index != self.stuck_at:
-            self.index = min(self.index + 1, len(self.numbers) - 1)
+            step = -1 if key == "ArrowLeft" else 1
+            self.index = max(0, min(self.index + step, len(self.numbers) - 1))
 
     async def evaluate(self, js):
         # Like the live scrubber, the last screen starts one screen short of the maximum.
@@ -156,6 +157,8 @@ class ScrapePage:
         return None
 
     async def screenshot(self, **kwargs):
+        if "clip" in kwargs:  # the page turner comparing pictures, not a capture
+            return str(self.index).encode()
         self.captured.append(self.index)
         return png(self.numbers[self.index], chrome=True)
 

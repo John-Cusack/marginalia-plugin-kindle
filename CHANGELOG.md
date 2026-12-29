@@ -24,6 +24,10 @@
   scrubber, stalls are retried and then reloaded, and a capture that does not
   reach the end is an `incomplete_capture` error, kept apart from the text later
   ingests reuse.
+- **A capture has to begin at the beginning.** The scraper moved the scrubber to
+  0, which books that count from 1 ignore, so those were captured from the
+  last-read page on. It now uses the scrubber's own minimum, confirms the start
+  by turning back, and checks unusually long steps for skipped screens.
 - `kindle.ingest_book`'s manifest entry matches its handler again.
 
 ### Removed

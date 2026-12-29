@@ -416,7 +416,7 @@ async def _extract_title(page, content_frame, *, is_kryptonite: bool = False) ->
     return "Unknown Title"
 
 
-# Set the Kryptonite scrubber bar to its minimum and emit the events Ionic
+# Set the Kryptonite scrubber bar to its own minimum and emit the events Ionic
 # listens to. This is the only reliable "go to beginning" path we've found
 # on the new reader — Home key, chevron menu, and the URL itself all leave
 # you at KCR's last-known reading position. Returns ``true`` on success so
@@ -426,9 +426,11 @@ _KRYPTONITE_GO_TO_START_JS = r"""
     const scrubber = document.querySelector('#kr-scrubber-bar');
     if (!scrubber) return false;
     try {
-        scrubber.value = 0;
-        scrubber.dispatchEvent(new CustomEvent('ionChange', {detail: {value: 0}}));
-        scrubber.dispatchEvent(new CustomEvent('ionInput', {detail: {value: 0}}));
+        // Some books count from 1, and there the reader ignores a move to 0.
+        const first = Number(scrubber.min) || 0;
+        scrubber.value = first;
+        scrubber.dispatchEvent(new CustomEvent('ionChange', {detail: {value: first}}));
+        scrubber.dispatchEvent(new CustomEvent('ionInput', {detail: {value: first}}));
         return true;
     } catch (_) {
         return false;
@@ -445,7 +447,7 @@ async def _navigate_to_start(page, *, is_kryptonite: bool = False) -> None:
 
     - Classic KCR responds to the Home key and a "Go to Beginning" menu item.
     - Kryptonite ignores both. The progress scrubber (``#kr-scrubber-bar``)
-      *does* accept a programmatic ``value = 0`` plus the matching ``ionChange``
+      *does* accept its own minimum set programmatically plus the matching ``ionChange``
       and ``ionInput`` Ionic events — that's the reliable path we use here.
     """
     if is_kryptonite:
