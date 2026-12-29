@@ -33,6 +33,11 @@ RELOAD_WAIT_S = 45
 #: A reload reopens at the reader's last synced position, which can be a few
 #: screens back. This many turns may be spent getting back to where we were.
 MAX_CATCH_UP_TURNS = 12
+#: A step longer than this (positions are roughly characters; a full two-column
+#: screen is about 2,100) or 1.5 times the longest so far is checked by turning back.
+SUSPECT_STEP = 3000
+#: Turning back only has to show that the reader is not at the start.
+TURN_BACK_TIMEOUT_S = 6
 
 _THROTTLE_MARKER = "Temporarily Unavailable"
 _LABEL = re.compile(r"(?:Page|Location)\s+\S+\s+of\s+\d+")
@@ -62,6 +67,12 @@ class ReaderThrottled(CaptureStopped):
     """Amazon served its "Temporarily Unavailable" page. Do not reload; come back later."""
 
     reason = "throttled"
+
+
+class ReaderLost(CaptureStopped):
+    """The reader is not where the walk needs it: part of the book would be missing."""
+
+    reason = "lost_place"
 
 
 @dataclass(frozen=True)
@@ -117,9 +128,25 @@ class PageTurner:
         return self._position is not None
 
     async def start(self) -> None:
-        self._position = await read_position(self.page)
-        if self._position is None:
+        """Settle on the first screen of the book, or refuse to begin.
+
+        Moving the scrubber to 0 sets its value whether or not the reader follows,
+        so the value alone proves nothing. Turning back does: the reader then
+        reports where it really is.
+        """
+        first = await read_position(self.page)
+        if first is None:
             raise ReaderStalled("the reader shows no progress scrubber, so page turns cannot be checked")
+        self._position = first
+        for _ in range(MAX_CATCH_UP_TURNS):
+            earlier = await self._turn_back(self._position.value)
+            if earlier is None:
+                break
+            self._position = earlier
+        here = await read_position(self.page) or self._position
+        self._position = here
+        if here.value > first.value or here.value > here.maximum // 100:
+            raise ReaderLost(f"the reader would not go to the start of the book; it is at {here}")
 
     async def advance(self) -> bool:
         """Turn one page. ``False`` means the book has ended.
@@ -133,12 +160,33 @@ class PageTurner:
                 continue
             arrived = await self._turn_past(here.value)
             if arrived is not None:
+                arrived = await self._without_a_gap(here, arrived)
+            if arrived is not None:
                 self._largest_step = max(self._largest_step, arrived.value - here.value)
                 self._position = arrived
                 return True
             if reload and self._within_one_screen_of_end(here):
                 return False
         raise ReaderStalled(f"the reader would not turn past {here} after {MAX_RELOADS} reloads")
+
+    async def _without_a_gap(self, here: Position, arrived: Position) -> Position | None:
+        """``arrived`` if it is the very next screen, else that screen once found.
+
+        A slow turn followed by a retry moves two screens, and a reload can reopen
+        far ahead. Both show as a long step, and turning back settles it.
+        """
+        step = arrived.value - here.value
+        if step <= max(SUSPECT_STEP, self._largest_step * 3 // 2):
+            return arrived
+        log.info("long_step_checked", start=str(here), end=str(arrived), step=step)
+        back: Position | None = arrived
+        for _ in range(MAX_CATCH_UP_TURNS):
+            back = await self._turn_back(back.value)
+            if back is None:
+                break
+            if back.value <= here.value:
+                return await self._turn_past(here.value)
+        raise ReaderLost(f"the reader jumped from {here} to {arrived} and would not go back")
 
     def _within_one_screen_of_end(self, here: Position) -> bool:
         # The scrubber holds the position a screen *starts* at, so on the last
@@ -172,6 +220,16 @@ class PageTurner:
                 if now is not None and now.value > start:
                     await self.page.wait_for_timeout(700)  # let the new page finish drawing
                     return now
+        return None
+
+    async def _turn_back(self, start: int) -> Position | None:
+        await self.page.keyboard.press("ArrowLeft")
+        for _ in range(TURN_BACK_TIMEOUT_S):
+            await self.page.wait_for_timeout(1000)
+            now = await read_position(self.page)
+            if now is not None and now.value < start:
+                await self.page.wait_for_timeout(700)
+                return now
         return None
 
     async def _press_key(self) -> None:
